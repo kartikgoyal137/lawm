@@ -18,6 +18,7 @@ def main():
     p.add_argument("--tokens", default="data/tokens")
     p.add_argument("--context", type=int, default=4)
     p.add_argument("--clips", type=int, default=64)
+    p.add_argument("--chunk", type=int, default=4)
     p.add_argument("--steps", type=int, default=8)
     p.add_argument("--temperature", type=float, default=0.0)
     p.add_argument("--gif", default="outputs/rollout.gif")
@@ -34,9 +35,13 @@ def main():
     rand_actions[:, :args.context - 1] = actions[:, :args.context - 1]
 
     ctx = tokens[:, :args.context]
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        pred = dyn.rollout(ctx, actions, args.steps, args.temperature, generator=gen)
-        pred_rand = dyn.rollout(ctx, rand_actions, args.steps, args.temperature, generator=gen)
+    preds, preds_rand = [], []
+    for c in range(0, len(tokens), args.chunk):
+        sl = slice(c, c + args.chunk)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            preds.append(dyn.rollout(ctx[sl], actions[sl], args.steps, args.temperature, generator=gen))
+            preds_rand.append(dyn.rollout(ctx[sl], rand_actions[sl], args.steps, args.temperature, generator=gen))
+    pred, pred_rand = torch.cat(preds), torch.cat(preds_rand)
 
     truth = decode_frames(tok, tokens)
     imagined = decode_frames(tok, pred)

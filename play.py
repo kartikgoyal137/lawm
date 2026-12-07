@@ -155,7 +155,7 @@ def main():
     p.add_argument("--action-map", default=None)
     p.add_argument("--context", type=int, default=4)
     p.add_argument("--steps", type=int, default=6)
-    p.add_argument("--temperature", type=float, default=0.7)
+    p.add_argument("--temperature", type=float, default=0.5)
     p.add_argument("--scale", type=int, default=8)
     p.add_argument("--fps", type=float, default=15)
     p.add_argument("--seed", type=int, default=0)
