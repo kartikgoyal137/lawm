@@ -66,6 +66,44 @@ class Prefetcher:
         return self.queue.get()
 
 
+class TokenDataset:
+    def __init__(self, root, frames, split="train", val_shards=1, device="cuda"):
+        token_files = sorted(glob.glob(os.path.join(root, "tokens_*.npy")))
+        latent_files = sorted(glob.glob(os.path.join(root, "latent_*.npy")))
+        real_files = sorted(glob.glob(os.path.join(root, "actions_*.npy")))
+        assert token_files and len(token_files) == len(latent_files) == len(real_files), root
+        sl = slice(None, -val_shards) if split == "train" else slice(-val_shards, None)
+        self.tokens = torch.from_numpy(np.concatenate([np.load(f) for f in token_files[sl]]).astype(np.int64)).to(device)
+        self.actions = torch.from_numpy(np.concatenate([np.load(f) for f in latent_files[sl]]).astype(np.int64)).to(device)
+        self.real_actions = torch.from_numpy(np.concatenate([np.load(f) for f in real_files[sl]]).astype(np.int64)).to(device)
+        self.clip_len = self.tokens.shape[1]
+        self.window = frames
+        self.device = device
+        assert frames <= self.clip_len
+
+    def __len__(self):
+        return self.tokens.shape[0]
+
+    def gather(self, clips, starts):
+        t = torch.arange(self.window, device=self.device)
+        frame_idx = starts[:, None] + t[None]
+        tokens = self.tokens[clips[:, None], frame_idx]
+        actions = self.actions[clips[:, None], frame_idx[:, :-1]]
+        real = self.real_actions[clips[:, None], frame_idx[:, :-1]]
+        return tokens, actions, real
+
+    def sample(self, batch, generator=None):
+        clips = torch.randint(0, len(self), (batch,), device=self.device, generator=generator)
+        starts = torch.randint(0, self.clip_len - self.window + 1, (batch,), device=self.device, generator=generator)
+        return self.gather(clips, starts)
+
+    def fixed_batches(self, batch, count):
+        batch = min(batch, len(self))
+        count = min(count, len(self) // batch)
+        starts = torch.zeros(batch, dtype=torch.long, device=self.device)
+        return [self.gather(torch.arange(b * batch, (b + 1) * batch, device=self.device), starts) for b in range(count)]
+
+
 def to_float(frames, device):
     return frames.to(device, non_blocking=True).float().div_(127.5).sub_(1.0)
 

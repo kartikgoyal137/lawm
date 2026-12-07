@@ -73,3 +73,14 @@ def test_gradients_reach_all_parameters():
     model(x).pow(2).mean().backward()
     for name, p in model.named_parameters():
         assert p.grad is not None and p.grad.abs().sum() > 0, name
+
+
+def test_attention_batch_chunking_matches_unchunked(monkeypatch):
+    import wm.st_transformer as st
+    model = make()
+    x = torch.randn(B, T, N, D, dtype=torch.float64)
+    with torch.no_grad():
+        full = model(x)
+        monkeypatch.setattr(st, "MAX_BATCH_HEADS", 4 * 3)
+        chunked = model(x)
+    assert torch.allclose(full, chunked, atol=1e-12)

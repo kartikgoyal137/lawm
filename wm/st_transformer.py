@@ -3,6 +3,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+MAX_BATCH_HEADS = 65535
+
 
 class Attention(nn.Module):
     def __init__(self, dim, heads):
@@ -20,7 +22,14 @@ class Attention(nn.Module):
         qkv = self.qkv(x).view(B, L, 3, self.heads, self.head_dim).permute(2, 0, 3, 1, 4)
         q, k, v = qkv[0], qkv[1], qkv[2]
         q, k = self.q_norm(q), self.k_norm(k)
-        out = F.scaled_dot_product_attention(q, k, v, is_causal=causal)
+        chunk = max(1, MAX_BATCH_HEADS // self.heads)
+        if B <= chunk:
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=causal)
+        else:
+            out = torch.cat([
+                F.scaled_dot_product_attention(qc, kc, vc, is_causal=causal)
+                for qc, kc, vc in zip(q.split(chunk), k.split(chunk), v.split(chunk))
+            ])
         out = out.transpose(1, 2).reshape(B, L, D)
         return self.proj(out)
 
