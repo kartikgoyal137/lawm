@@ -120,3 +120,28 @@ def test_masked_loss_accepts_wrapper_without_len():
     tokens, actions = data()
     loss, acc, frac = masked_loss(model, tokens, actions, forward=NoLen(model))
     assert loss.item() > 0
+
+
+def test_cached_last_frame_matches_full_forward():
+    model = make().double()
+    tokens, actions = data()
+    t = T - 1
+    ctx = tokens[:, :t]
+    frame = tokens[:, t:t + 1].clone()
+    frame[:, :, ::3] = model.mask_id
+    with torch.no_grad():
+        full = model(torch.cat([ctx, frame], dim=1), actions)[:, -1]
+        fa = model.action_embed(model.frame_actions(actions, t + 1))
+        cache = model.transformer.prefill(model.token_embed(ctx) + fa[:, :t, None])
+        cached = model.head(model.transformer.forward_last(model.token_embed(frame) + fa[:, t:t + 1, None], cache, t))[:, 0]
+    assert torch.allclose(full, cached, atol=1e-10)
+
+
+def test_cached_sampling_equals_uncached_greedy():
+    model = make().double()
+    tokens, actions = data()
+    for t in (1, 3, T - 1):
+        ga, gb = torch.Generator().manual_seed(t), torch.Generator().manual_seed(t)
+        a = model.sample_next_frame(tokens[:, :t], actions[:, :t], steps=4, temperature=0.0, generator=ga, use_cache=True)
+        b = model.sample_next_frame(tokens[:, :t], actions[:, :t], steps=4, temperature=0.0, generator=gb, use_cache=False)
+        assert torch.equal(a, b)

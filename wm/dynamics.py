@@ -62,13 +62,22 @@ class DynamicsModel(nn.Module):
         return torch.where(noise, random_tokens, tokens)
 
     @torch.no_grad()
-    def sample_next_frame(self, context, actions, steps=8, temperature=1.0, choice_temperature=4.5, generator=None):
+    def sample_next_frame(self, context, actions, steps=8, temperature=1.0, choice_temperature=4.5, generator=None,
+                          use_cache=True):
         B, t, N = context.shape
         assert actions.shape[1] == t
         frame = torch.full((B, 1, N), self.mask_id, dtype=context.dtype, device=context.device)
         fixed = torch.zeros(B, N, dtype=torch.bool, device=context.device)
+        if use_cache:
+            frame_acts = self.action_embed(self.frame_actions(actions, t + 1))
+            cache = self.transformer.prefill(self.token_embed(context) + frame_acts[:, :t, None])
+            new_act = frame_acts[:, t:t + 1, None]
         for s in range(steps):
-            logits = self(torch.cat([context, frame], dim=1), actions)[:, -1].float()
+            if use_cache:
+                h = self.transformer.forward_last(self.token_embed(frame) + new_act, cache, t)
+                logits = self.head(h)[:, 0].float()
+            else:
+                logits = self(torch.cat([context, frame], dim=1), actions)[:, -1].float()
             if temperature <= 0:
                 sampled = logits.argmax(-1)
             else:

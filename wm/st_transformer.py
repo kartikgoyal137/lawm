@@ -17,21 +17,27 @@ class Attention(nn.Module):
         self.q_norm = nn.RMSNorm(self.head_dim)
         self.k_norm = nn.RMSNorm(self.head_dim)
 
-    def forward(self, x, causal=False):
-        B, L, D = x.shape
+    def heads_of(self, x):
+        B, L, _ = x.shape
         qkv = self.qkv(x).view(B, L, 3, self.heads, self.head_dim).permute(2, 0, 3, 1, 4)
-        q, k, v = qkv[0], qkv[1], qkv[2]
-        q, k = self.q_norm(q), self.k_norm(k)
+        return self.q_norm(qkv[0]), self.k_norm(qkv[1]), qkv[2]
+
+    def attend(self, q, k, v, causal=False):
         chunk = max(1, MAX_BATCH_HEADS // self.heads)
-        if B <= chunk:
-            out = F.scaled_dot_product_attention(q, k, v, is_causal=causal)
-        else:
-            out = torch.cat([
-                F.scaled_dot_product_attention(qc, kc, vc, is_causal=causal)
-                for qc, kc, vc in zip(q.split(chunk), k.split(chunk), v.split(chunk))
-            ])
-        out = out.transpose(1, 2).reshape(B, L, D)
-        return self.proj(out)
+        if q.shape[0] <= chunk:
+            return F.scaled_dot_product_attention(q, k, v, is_causal=causal)
+        return torch.cat([
+            F.scaled_dot_product_attention(qc, kc, vc, is_causal=causal)
+            for qc, kc, vc in zip(q.split(chunk), k.split(chunk), v.split(chunk))
+        ])
+
+    def merge(self, out):
+        B, _, L, _ = out.shape
+        return self.proj(out.transpose(1, 2).reshape(B, L, self.heads * self.head_dim))
+
+    def forward(self, x, causal=False):
+        q, k, v = self.heads_of(x)
+        return self.merge(self.attend(q, k, v, causal))
 
 
 class MLP(nn.Module):
@@ -55,15 +61,33 @@ class STBlock(nn.Module):
         self.norm_m = nn.RMSNorm(dim)
         self.mlp = MLP(dim, mlp_ratio)
 
-    def forward(self, x):
+    def forward(self, x, kv_out=None):
         B, T, N, D = x.shape
 
         h = self.norm_s(x).reshape(B * T, N, D)
         x = x + self.attn_s(h, causal=False).view(B, T, N, D)
 
         h = self.norm_t(x).transpose(1, 2).reshape(B * N, T, D)
-        h = self.attn_t(h, causal=self.causal).view(B, N, T, D).transpose(1, 2)
-        x = x + h
+        q, k, v = self.attn_t.heads_of(h)
+        if kv_out is not None:
+            kv_out.append((k, v))
+        h = self.attn_t.merge(self.attn_t.attend(q, k, v, self.causal))
+        x = x + h.view(B, N, T, D).transpose(1, 2)
+
+        return x + self.mlp(self.norm_m(x))
+
+    def forward_last(self, x, kv):
+        B, _, N, D = x.shape
+
+        h = self.norm_s(x).reshape(B, N, D)
+        x = x + self.attn_s(h, causal=False).view(B, 1, N, D)
+
+        h = self.norm_t(x).reshape(B * N, 1, D)
+        q, k, v = self.attn_t.heads_of(h)
+        k = torch.cat([kv[0], k], dim=2)
+        v = torch.cat([kv[1], v], dim=2)
+        h = self.attn_t.merge(self.attn_t.attend(q, k, v, causal=False))
+        x = x + h.view(B, 1, N, D)
 
         return x + self.mlp(self.norm_m(x))
 
@@ -88,6 +112,22 @@ class STTransformer(nn.Module):
                 x = checkpoint(block, x, use_reentrant=False)
             else:
                 x = block(x)
+        return self.norm(x)
+
+    def prefill(self, x):
+        T = x.shape[1]
+        x = x + self.pos_t[:, :T] + self.pos_s
+        cache = []
+        for block in self.blocks:
+            kv = []
+            x = block(x, kv)
+            cache.append(kv[0])
+        return cache
+
+    def forward_last(self, x, cache, t):
+        x = x + self.pos_t[:, t:t + 1] + self.pos_s
+        for block, kv in zip(self.blocks, cache):
+            x = block.forward_last(x, kv)
         return self.norm(x)
 
 

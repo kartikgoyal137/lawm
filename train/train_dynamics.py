@@ -71,6 +71,13 @@ def load_tokenizer(path, device):
     return tok.eval()
 
 
+def load_dynamics(path, device):
+    state = torch.load(path, map_location="cpu", weights_only=False)
+    model = build_model(state["config"], state["meta"]).to(device)
+    load_checkpoint(path, model, device=device)
+    return model.eval(), state["config"], state["meta"]
+
+
 @torch.no_grad()
 def decode_frames(tok, idx):
     B, T, N = idx.shape
