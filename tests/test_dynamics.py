@@ -101,3 +101,22 @@ def test_gradients_reach_embeddings():
     torch.nn.functional.cross_entropy(logits[mask], tokens[mask]).backward()
     assert model.token_embed.weight.grad.abs().sum() > 0
     assert model.action_embed.weight.grad.abs().sum() > 0
+
+
+def test_masked_loss_accepts_wrapper_without_len():
+    from train.train_dynamics import masked_loss
+
+    class NoLen:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __len__(self):
+            raise TypeError("no len")
+
+        def __call__(self, *a):
+            return self.inner(*a)
+
+    model = make()
+    tokens, actions = data()
+    loss, acc, frac = masked_loss(model, tokens, actions, forward=NoLen(model))
+    assert loss.item() > 0

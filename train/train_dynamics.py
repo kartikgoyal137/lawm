@@ -55,7 +55,7 @@ def masked_loss(model, tokens, actions, generator=None, context_noise=0.0, forwa
     inputs, mask = model.random_mask(tokens, generator)
     inputs = torch.where(mask, inputs, model.corrupt_context(tokens, context_noise, generator))
     with torch.autocast("cuda", dtype=torch.bfloat16):
-        logits = (forward or model)(inputs, actions)
+        logits = (forward if forward is not None else model)(inputs, actions)
     picked = logits[mask].float()
     target = tokens[mask]
     loss = F.cross_entropy(picked, target)
