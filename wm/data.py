@@ -40,6 +40,8 @@ class ClipDataset:
         return torch.from_numpy(frames), torch.from_numpy(actions.astype(np.int64))
 
     def fixed_batches(self, batch, count):
+        batch = min(batch, int(self.sizes[0]))
+        count = min(count, int(self.sizes[0]) // batch)
         out = []
         for b in range(count):
             items = [self.get(0, b * batch + i, 0) for i in range(batch)]
