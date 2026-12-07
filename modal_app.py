@@ -35,4 +35,5 @@ def train(argv: list[str]):
 
 @app.local_entrypoint()
 def launch(args: str = "", gpu: str = "H100"):
-    train.with_options(gpu=gpu).remote(shlex.split(args))
+    call = train.with_options(gpu=gpu).spawn(shlex.split(args))
+    print(f"spawned training call {call.object_id}", flush=True)
