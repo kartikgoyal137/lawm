@@ -83,7 +83,7 @@ def evaluate(model, batches, device, seed=0):
 def action_grid(model, x, clip=0, t=None):
     model.eval()
     T = x.shape[1]
-    t = T // 2 if t is None else t
+    t = min(T // 2, T - 2) if t is None else t
     past = x[clip:clip + 1, :t + 1].expand(model.num_actions, -1, -1, -1, -1)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         z, idx, _, _ = model.encode_actions(x[clip:clip + 1, :t + 2])
