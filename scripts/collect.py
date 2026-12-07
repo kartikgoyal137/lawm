@@ -32,6 +32,7 @@ def main():
     p.add_argument("--shard-clips", type=int, default=2000)
     p.add_argument("--max-hold", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--shard-offset", type=int, default=0)
     p.add_argument("--out", default="data/coinrun")
     args = p.parse_args()
 
@@ -67,8 +68,8 @@ def main():
         nonlocal shard_frames, shard_actions, n_shards
         if not shard_frames:
             return
-        np.save(os.path.join(args.out, f"frames_{n_shards:04d}.npy"), np.stack(shard_frames))
-        np.save(os.path.join(args.out, f"actions_{n_shards:04d}.npy"), np.stack(shard_actions).astype(np.uint8))
+        np.save(os.path.join(args.out, f"frames_{args.shard_offset + n_shards:04d}.npy"), np.stack(shard_frames))
+        np.save(os.path.join(args.out, f"actions_{args.shard_offset + n_shards:04d}.npy"), np.stack(shard_actions).astype(np.uint8))
         n_shards += 1
         shard_frames, shard_actions = [], []
 
@@ -109,7 +110,7 @@ def main():
 
     meta = dict(
         env="coinrun", distribution_mode="easy", seq_len=T, clips=n_clips, shards=n_shards,
-        num_envs=N, max_hold=args.max_hold, seed=args.seed, action_names=ACTION_NAMES,
+        num_envs=N, max_hold=args.max_hold, seed=args.seed, shard_offset=args.shard_offset, action_names=ACTION_NAMES,
         policy_probs={ACTION_NAMES[k]: v for k, v in POLICY_PROBS.items()}, dropped_partial_clips=n_dropped,
     )
     with open(os.path.join(args.out, "meta.json"), "w") as f:
