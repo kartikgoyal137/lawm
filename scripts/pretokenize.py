@@ -59,10 +59,12 @@ def main():
     p.add_argument("--lam", default="checkpoints/lam/last.pt")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--max-shards", type=int, default=0)
+    p.add_argument("--lam-window", type=int, default=2)
+    p.add_argument("--latent-only", action="store_true")
     args = p.parse_args()
 
     device = "cuda"
-    tok, tok_cfg = load(args.tokenizer, build_tokenizer, device)
+    tok, tok_cfg = (None, None) if args.latent_only else load(args.tokenizer, build_tokenizer, device)
     lam, lam_cfg = load(args.lam, build_lam, device)
     os.makedirs(args.out, exist_ok=True)
 
@@ -75,26 +77,31 @@ def main():
     for i, (ff, af) in enumerate(zip(frame_files, action_files)):
         frames = np.load(ff, mmap_mode="r")
         S, T = frames.shape[:2]
-        tokens = np.empty((S, T, tok.num_patches), dtype=np.uint16)
+        name = os.path.basename(ff).replace("frames_", "")
+        tokens = None if args.latent_only else np.empty((S, T, tok.num_patches), dtype=np.uint16)
         latent = np.empty((S, T - 1), dtype=np.uint8)
         for c0 in range(0, S, args.batch):
             x = to_float(torch.from_numpy(np.ascontiguousarray(frames[c0:c0 + args.batch])), device)
-            if i == 0 and c0 == 0:
+            if i == 0 and c0 == 0 and tok is not None:
                 check_quality(tok, x)
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                tokens[c0:c0 + len(x)] = encode_tokens(tok, x).cpu().numpy().astype(np.uint16)
-                latent[c0:c0 + len(x)] = encode_actions(lam, x, lam_cfg["frames"]).cpu().numpy().astype(np.uint8)
-        name = os.path.basename(ff).replace("frames_", "")
-        np.save(os.path.join(args.out, f"tokens_{name}"), tokens)
+                if tokens is not None:
+                    tokens[c0:c0 + len(x)] = encode_tokens(tok, x).cpu().numpy().astype(np.uint16)
+                latent[c0:c0 + len(x)] = encode_actions(lam, x, args.lam_window).cpu().numpy().astype(np.uint8)
+        if tokens is not None:
+            np.save(os.path.join(args.out, f"tokens_{name}"), tokens)
+            np.save(os.path.join(args.out, f"actions_{name}"), np.load(af))
         np.save(os.path.join(args.out, f"latent_{name}"), latent)
-        np.save(os.path.join(args.out, f"actions_{name}"), np.load(af))
         usage = np.bincount(latent.ravel(), minlength=lam.num_actions) / latent.size
-        print(f"shard {i + 1}/{len(frame_files)} | {time.time() - t0:.0f}s | codes used {len(np.unique(tokens))} | action usage {np.round(usage, 3).tolist()}", flush=True)
+        codes = "" if tokens is None else f" | codes used {len(np.unique(tokens))}"
+        print(f"shard {i + 1}/{len(frame_files)} | {time.time() - t0:.0f}s{codes} | action usage {np.round(usage, 3).tolist()}", flush=True)
 
-    meta = json.load(open(os.path.join(args.data, "meta.json")))
-    meta.update(vocab_size=tok.vocab_size, num_actions=lam.num_actions, num_patches=tok.num_patches,
-                tokenizer_ckpt=args.tokenizer, lam_ckpt=args.lam, tokenizer_config=tok_cfg, lam_config=lam_cfg)
-    json.dump(meta, open(os.path.join(args.out, "meta.json"), "w"), indent=2)
+    meta_path = os.path.join(args.out, "meta.json")
+    meta = json.load(open(meta_path)) if args.latent_only else json.load(open(os.path.join(args.data, "meta.json")))
+    if not args.latent_only:
+        meta.update(vocab_size=tok.vocab_size, num_patches=tok.num_patches, tokenizer_ckpt=args.tokenizer, tokenizer_config=tok_cfg)
+    meta.update(num_actions=lam.num_actions, lam_ckpt=args.lam, lam_config=lam_cfg, lam_window=args.lam_window)
+    json.dump(meta, open(meta_path, "w"), indent=2)
 
 
 if __name__ == "__main__":
