@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 
 class Attention(nn.Module):
@@ -59,8 +60,9 @@ class STBlock(nn.Module):
 
 
 class STTransformer(nn.Module):
-    def __init__(self, dim, depth, heads, max_frames, num_patches, causal=True, mlp_ratio=4):
+    def __init__(self, dim, depth, heads, max_frames, num_patches, causal=True, mlp_ratio=4, grad_checkpoint=False):
         super().__init__()
+        self.grad_checkpoint = grad_checkpoint
         self.pos_t = nn.Parameter(torch.zeros(1, max_frames, 1, dim))
         self.pos_s = nn.Parameter(torch.zeros(1, 1, num_patches, dim))
         self.blocks = nn.ModuleList(STBlock(dim, heads, causal, mlp_ratio) for _ in range(depth))
@@ -73,7 +75,10 @@ class STTransformer(nn.Module):
         T = x.shape[1]
         x = x + self.pos_t[:, :T] + self.pos_s
         for block in self.blocks:
-            x = block(x)
+            if self.grad_checkpoint and self.training:
+                x = checkpoint(block, x, use_reentrant=False)
+            else:
+                x = block(x)
         return self.norm(x)
 
 
