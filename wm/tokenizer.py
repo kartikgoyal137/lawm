@@ -1,5 +1,6 @@
 import torch.nn as nn
 
+from wm.patches import patchify, unpatchify
 from wm.quantizers import FSQ
 from wm.st_transformer import STTransformer
 
@@ -39,16 +40,10 @@ class VideoTokenizer(nn.Module):
         return self.fsq.num_codes
 
     def patchify(self, x):
-        B, T, H, W, C = x.shape
-        p, g = self.patch, self.grid
-        x = x.reshape(B, T, g, p, g, p, C).permute(0, 1, 2, 4, 3, 5, 6)
-        return x.reshape(B, T, g * g, p * p * C)
+        return patchify(x, self.patch)
 
     def unpatchify(self, x):
-        B, T, N, _ = x.shape
-        p, g, C = self.patch, self.grid, self.channels
-        x = x.reshape(B, T, g, g, p, p, C).permute(0, 1, 2, 4, 3, 5, 6)
-        return x.reshape(B, T, g * p, g * p, C)
+        return unpatchify(x, self.patch, self.image_size, self.image_size, self.channels)
 
     def encode(self, x):
         h = self.encoder(self.embed(self.patchify(x)))
